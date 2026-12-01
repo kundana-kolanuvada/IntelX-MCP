@@ -1,7 +1,11 @@
 from contextlib import asynccontextmanager
 from typing import List
+from pathlib import Path
+from uuid import uuid4
 
-from fastapi import FastAPI, Query, HTTPException
+import fitz
+
+from fastapi import FastAPI, Query, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -23,6 +27,14 @@ class SearchResponse(BaseModel):
 
 
 mcp_client = ArxivMCPClient()
+
+# Module 2: PDF Upload Configuration
+
+UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
+
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
 
 
 @asynccontextmanager
@@ -86,3 +98,85 @@ async def search_papers(
             status_code=500,
             detail=f"MCP search failed: {str(e)}"
         )
+
+
+# Module 2: PDF Upload and Text Extraction
+
+@app.post("/api/upload")
+async def upload_pdf(file: UploadFile = File(...)):
+
+    # 1. Check file extension
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF files are allowed"
+        )
+
+    # 2. Read uploaded file (with size limit)
+    file_content = await file.read(MAX_FILE_SIZE + 1)
+
+    if not file_content:
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded file is empty"
+        )
+
+    if len(file_content) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="File size must not exceed 10 MB"
+        )
+
+    # 3. Check PDF file signature
+    if not file_content.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid PDF file"
+        )
+
+        # 4. Extract text using PyMuPDF
+    try:
+        with fitz.open(
+            stream=file_content,
+            filetype="pdf"
+        ) as pdf_document:
+
+            page_count = len(pdf_document)
+
+            if page_count == 0:
+                raise HTTPException(
+                    status_code=400,
+                    detail="PDF contains no pages"
+                )
+
+            extracted_text = "\n".join(
+                page.get_text() for page in pdf_document
+            )
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to read PDF. The file may be corrupted or password-protected."
+        )
+
+    # 5. Generate a unique filename
+    document_id = str(uuid4())
+
+    saved_filename = f"{document_id}.pdf"
+
+    file_path = UPLOAD_DIR / saved_filename
+
+    # 6. Save PDF inside uploads folder
+    file_path.write_bytes(file_content)
+
+    # 7. Return extracted information
+    return {
+        "message": "PDF uploaded and processed successfully",
+        "document_id": document_id,
+        "filename": file.filename,
+        "page_count": page_count,
+        "extracted_text": extracted_text
+    }
