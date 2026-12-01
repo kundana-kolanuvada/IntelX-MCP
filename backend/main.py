@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import fitz
-
+from agents.reader_agent import reader_agent
 from fastapi import FastAPI, Query, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -161,6 +161,17 @@ async def upload_pdf(file: UploadFile = File(...)):
             status_code=400,
             detail="Unable to read PDF. The file may be corrupted or password-protected."
         )
+        # 5. Process extracted text using Reader Agent
+    try:
+        reader_result = reader_agent(
+            extracted_text,
+            file.filename
+        )
+    except ValueError as e:
+        raise HTTPException(
+            status_code=400,
+            detail=str(e)
+        )
 
     # 5. Generate a unique filename
     document_id = str(uuid4())
@@ -178,5 +189,6 @@ async def upload_pdf(file: UploadFile = File(...)):
         "document_id": document_id,
         "filename": file.filename,
         "page_count": page_count,
-        "extracted_text": extracted_text
+        "extracted_text": extracted_text,
+        "reader_result": reader_result
     }
