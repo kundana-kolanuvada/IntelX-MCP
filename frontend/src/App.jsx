@@ -13,9 +13,11 @@ import {
 
 import "./App.css";
 import Papers from "./pages/Papers.jsx";
+import UploadPdf from "./pages/UploadPdf.jsx";
 
 function App() {
   const [currentPage, setCurrentPage] = useState("dashboard");
+  const [uploadedDocument, setUploadedDocument] = useState(null);
 
   return (
     <div className="app">
@@ -47,7 +49,11 @@ function App() {
             <span>Papers</span>
           </button>
 
-          <button className="nav-item">
+          <button
+            className={`nav-item ${currentPage === "upload" ? "active" : ""}`}
+            onClick={() => setCurrentPage("upload")}
+            aria-current={currentPage === "upload" ? "page" : undefined}
+          >
             <Upload size={20} />
             <span>Upload PDF</span>
           </button>
@@ -82,6 +88,8 @@ function App() {
       <main className="main-content">
         {currentPage === "papers" ? (
           <Papers />
+        ) : currentPage === "upload" ? (
+          <UploadPdf document={uploadedDocument} onUploaded={setUploadedDocument} />
         ) : (
           <>
 
@@ -103,7 +111,11 @@ function App() {
         <section className="feature-grid">
 
           {/* Upload PDF */}
-          <div className="feature-card">
+          <button
+            className="feature-card"
+            type="button"
+            onClick={() => setCurrentPage("upload")}
+          >
 
             <div className="feature-icon purple">
               <Upload size={20} />
@@ -114,7 +126,7 @@ function App() {
               <p>Upload and analyze your papers</p>
             </div>
 
-          </div>
+          </button>
 
 
           {/* Search Papers */}

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
-
-const API_BASE_URL = "http://127.0.0.1:8000";
+import { API_BASE_URL } from "../api.js";
 
 function Papers() {
   const [query, setQuery] = useState("");
