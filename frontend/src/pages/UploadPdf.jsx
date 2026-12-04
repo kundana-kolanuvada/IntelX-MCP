@@ -21,6 +21,38 @@ function UploadPdf({ document, onUploaded }) {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, isLoading]);
 
+  async function waitForDocumentReady(documentId, filename) {
+    try {
+      for (let attempt = 0; attempt < 300; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        const response = await fetch(
+          `${API_BASE_URL}/api/documents/${encodeURIComponent(documentId)}/status`,
+        );
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.detail || "Could not check PDF processing status.");
+        }
+        if (data.status === "ready") {
+          onUploaded({
+            id: documentId,
+            name: data.filename || filename,
+            status: "ready",
+          });
+          return;
+        }
+        if (data.status === "failed") {
+          throw new Error(data.detail || "The PDF could not be processed.");
+        }
+      }
+
+      throw new Error("PDF processing is taking longer than expected. Check the backend and try again.");
+    } catch (processingError) {
+      onUploaded(null);
+      setError(processingError.message);
+    }
+  }
+
   async function handleFileChange(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -34,6 +66,8 @@ function UploadPdf({ document, onUploaded }) {
 
     setError("");
     setIsUploading(true);
+    setMessages([]);
+    onUploaded({ name: file.name, status: "processing" });
     const formData = new FormData();
     formData.append("file", file);
 
@@ -54,15 +88,11 @@ function UploadPdf({ document, onUploaded }) {
       onUploaded({
         id: data.document_id,
         name: data.filename || file.name,
-        pageCount: data.page_count,
-        readerResult: {
-          status: data.reader_result?.status,
-          wordCount: data.reader_result?.word_count,
-          paragraphCount: data.reader_result?.paragraph_count,
-        },
+        status: "processing",
       });
-      setMessages([]);
+      void waitForDocumentReady(data.document_id, data.filename || file.name);
     } catch (uploadError) {
+      onUploaded(null);
       setError(
         uploadError instanceof TypeError
           ? "Could not reach the backend. The PDF upload endpoint may not be available yet."
@@ -75,7 +105,7 @@ function UploadPdf({ document, onUploaded }) {
 
   async function askQuestion(rawQuestion) {
     const cleanQuestion = rawQuestion.trim();
-    if (!cleanQuestion || !document?.id || isLoading) return;
+    if (!cleanQuestion || document?.status !== "ready" || isLoading) return;
 
     setQuestion("");
     setError("");
@@ -151,10 +181,15 @@ function UploadPdf({ document, onUploaded }) {
         </div>
         {document && (
           <div className="chat-header-actions">
-            <div className="chat-document-pill is-ready" title={document.name}>
+            <div className={`chat-document-pill ${document.status === "ready" ? "is-ready" : ""}`} title={document.name}>
               <FileText size={17} aria-hidden="true" />
               <span>{document.name}</span>
-              <button type="button" onClick={() => onUploaded(null)} aria-label="Remove active paper">
+              {document.status === "ready" ? (
+                <small className="chat-document-status is-ready">Uploaded</small>
+              ) : (
+                <span className="chat-document-spinner" role="status" aria-label="Rendering PDF" title="Rendering PDF" />
+              )}
+              <button type="button" onClick={() => onUploaded(null)} aria-label="Remove active paper" disabled={document.status === "processing"}>
                 <X size={15} />
               </button>
             </div>
@@ -172,35 +207,18 @@ function UploadPdf({ document, onUploaded }) {
         </div>
       )}
 
-      {document && (
-        <section className="document-reader-panel" aria-labelledby="reader-result-title">
-          <div className="document-reader-heading">
-            <div>
-              <p className="eyebrow">PDF READER</p>
-              <h2 id="reader-result-title">Paper processed</h2>
-            </div>
-            <span className="reader-status">{document.readerResult?.status || "Ready"}</span>
-          </div>
-          <div className="reader-stats">
-            <div><span>Pages</span><strong>{document.pageCount ?? "—"}</strong></div>
-            <div><span>Words</span><strong>{document.readerResult?.wordCount ?? "—"}</strong></div>
-            <div><span>Paragraphs</span><strong>{document.readerResult?.paragraphCount ?? "—"}</strong></div>
-          </div>
-        </section>
-      )}
-
-      <div className="chat-thread" aria-live="polite" aria-busy={isLoading || isUploading}>
+      <div className="chat-thread" aria-live="polite" aria-busy={isLoading || isUploading || document?.status === "processing"}>
         {messages.length === 0 ? (
           <div className="chat-welcome">
             <div className="chat-welcome-icon"><Sparkles size={23} /></div>
-            <h2>{document ? "What would you like to understand?" : "Your paper conversation starts here"}</h2>
-            <p>{document ? "Choose a suggestion or type a question about your paper." : "After attaching a paper, ask about its methods, findings, or key ideas."}</p>
+            <h2>{document?.status === "ready" ? "What would you like to understand?" : "Your paper conversation starts here"}</h2>
+            <p>{document?.status === "ready" ? "Choose a suggestion or type a question about your paper." : "After attaching a paper, ask about its methods, findings, or key ideas."}</p>
             <div className="suggested-questions">
               {suggestedQuestions.map((suggestion) => (
                 <button
                   type="button"
                   key={suggestion}
-                  disabled={!document || isLoading}
+                  disabled={document?.status !== "ready" || isLoading}
                   onClick={() => askQuestion(suggestion)}
                 >
                   {suggestion}
@@ -253,9 +271,9 @@ function UploadPdf({ document, onUploaded }) {
           placeholder={document ? "Ask a question about this paper..." : "Attach a PDF to start chatting..."}
           aria-label="Ask a question about the uploaded paper"
           rows={1}
-          disabled={!document || isLoading || isUploading}
+          disabled={document?.status !== "ready" || isLoading || isUploading}
         />
-        <button type="submit" aria-label="Send question" disabled={!document || !question.trim() || isLoading || isUploading}>
+        <button type="submit" aria-label="Send question" disabled={document?.status !== "ready" || !question.trim() || isLoading || isUploading}>
           <Send size={17} />
         </button>
       </form>

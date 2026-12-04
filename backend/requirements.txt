@@ -6,3 +6,4 @@ mcp<2
 arxiv
 PyMuPDF
 python-multipart
+chromadb

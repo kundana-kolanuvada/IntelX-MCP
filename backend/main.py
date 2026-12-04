@@ -5,11 +5,12 @@ from uuid import uuid4
 
 import fitz
 from agents.reader_agent import reader_agent
-from fastapi import FastAPI, Query, HTTPException, UploadFile, File
+from fastapi import BackgroundTasks, FastAPI, Query, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from mcp_client.mcp_client import ArxivMCPClient
+from vector_store import index_document_pages
 
 
 class Paper(BaseModel):
@@ -35,6 +36,41 @@ UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
+DOCUMENT_STATUS: dict[str, dict] = {}
+
+
+def process_uploaded_pdf(document_id: str, file_path: Path, filename: str) -> None:
+    """Extract, analyze, and index a saved PDF after the upload response."""
+    try:
+        with fitz.open(file_path) as pdf_document:
+            page_count = len(pdf_document)
+            if page_count == 0:
+                raise ValueError("PDF contains no pages.")
+            page_texts = [page.get_text("text") for page in pdf_document]
+
+        extracted_text = "\n\n".join(page_texts)
+        reader_result = reader_agent(extracted_text, filename)
+        indexed_chunks = index_document_pages(document_id, filename, page_texts)
+
+        DOCUMENT_STATUS[document_id] = {
+            "status": "ready",
+            "filename": filename,
+            "page_count": page_count,
+            "indexed_chunks": indexed_chunks,
+            "reader_result": {
+                "filename": reader_result["filename"],
+                "word_count": reader_result["word_count"],
+                "character_count": reader_result["character_count"],
+                "paragraph_count": reader_result["paragraph_count"],
+                "status": reader_result["status"],
+            },
+        }
+    except Exception as exc:
+        DOCUMENT_STATUS[document_id] = {
+            "status": "failed",
+            "filename": filename,
+            "detail": str(exc) or "The PDF could not be processed.",
+        }
 
 
 @asynccontextmanager
@@ -102,8 +138,11 @@ async def search_papers(
 
 # Module 2: PDF Upload and Text Extraction
 
-@app.post("/api/upload")
-async def upload_pdf(file: UploadFile = File(...)):
+@app.post("/api/upload", status_code=202)
+async def upload_pdf(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+):
 
     # 1. Check file extension
     if not file.filename or not file.filename.lower().endswith(".pdf"):
@@ -134,61 +173,44 @@ async def upload_pdf(file: UploadFile = File(...)):
             detail="Invalid PDF file"
         )
 
-        # 4. Extract text using PyMuPDF
-    try:
-        with fitz.open(
-            stream=file_content,
-            filetype="pdf"
-        ) as pdf_document:
-
-            page_count = len(pdf_document)
-
-            if page_count == 0:
-                raise HTTPException(
-                    status_code=400,
-                    detail="PDF contains no pages"
-                )
-
-            extracted_text = "\n".join(
-                page.get_text() for page in pdf_document
-            )
-
-    except HTTPException:
-        raise
-
-    except Exception:
-        raise HTTPException(
-            status_code=400,
-            detail="Unable to read PDF. The file may be corrupted or password-protected."
-        )
-        # 5. Process extracted text using Reader Agent
-    try:
-        reader_result = reader_agent(
-            extracted_text,
-            file.filename
-        )
-    except ValueError as e:
-        raise HTTPException(
-            status_code=400,
-            detail=str(e)
-        )
-
-    # 5. Generate a unique filename
+    # Save the original PDF first; extraction and embedding run after we respond.
     document_id = str(uuid4())
-
     saved_filename = f"{document_id}.pdf"
-
     file_path = UPLOAD_DIR / saved_filename
+    try:
+        file_path.write_bytes(file_content)
+    except OSError as e:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not save the uploaded PDF.",
+        ) from e
 
-    # 6. Save PDF inside uploads folder
-    file_path.write_bytes(file_content)
+    DOCUMENT_STATUS[document_id] = {
+        "status": "processing",
+        "filename": file.filename,
+    }
+    background_tasks.add_task(
+        process_uploaded_pdf,
+        document_id,
+        file_path,
+        file.filename,
+    )
 
-    # 7. Return extracted information
     return {
-        "message": "PDF uploaded and processed successfully",
+        "message": "PDF accepted. Processing has started.",
         "document_id": document_id,
         "filename": file.filename,
-        "page_count": page_count,
-        "extracted_text": extracted_text,
-        "reader_result": reader_result
+        "status": "processing",
+    }
+
+
+@app.get("/api/documents/{document_id}/status")
+def get_document_status(document_id: str):
+    document_status = DOCUMENT_STATUS.get(document_id)
+    if document_status is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    return {
+        "document_id": document_id,
+        **document_status,
     }
