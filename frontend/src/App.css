@@ -981,6 +981,66 @@ input {
   cursor: pointer;
 }
 
+.document-reader-panel {
+  margin-bottom: 14px;
+  padding: 16px;
+  border: 1px solid #e2e3ea;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.document-reader-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.document-reader-heading .eyebrow {
+  margin-bottom: 5px;
+}
+
+.document-reader-heading h2 {
+  margin: 0;
+  color: #343344;
+  font-size: 16px;
+}
+
+.reader-status {
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: #eaf8f3;
+  color: #398d76;
+  font-size: 11px;
+  text-transform: capitalize;
+}
+
+.reader-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.reader-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: #f8f7fb;
+}
+
+.reader-stats span {
+  color: #858494;
+  font-size: 11px;
+}
+
+.reader-stats strong {
+  color: #343344;
+  font-size: 15px;
+}
+
 .chat-thread {
   flex: 1;
   min-height: 160px;

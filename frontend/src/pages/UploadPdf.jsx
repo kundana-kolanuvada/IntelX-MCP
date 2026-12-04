@@ -51,7 +51,16 @@ function UploadPdf({ document, onUploaded }) {
         throw new Error("The upload API did not return a document_id.");
       }
 
-      onUploaded({ id: data.document_id, name: data.filename || file.name });
+      onUploaded({
+        id: data.document_id,
+        name: data.filename || file.name,
+        pageCount: data.page_count,
+        readerResult: {
+          status: data.reader_result?.status,
+          wordCount: data.reader_result?.word_count,
+          paragraphCount: data.reader_result?.paragraph_count,
+        },
+      });
       setMessages([]);
     } catch (uploadError) {
       setError(
@@ -161,6 +170,23 @@ function UploadPdf({ document, onUploaded }) {
             <Paperclip size={16} aria-hidden="true" /> {isUploading ? "Uploading..." : "Attach PDF"}
           </button>
         </div>
+      )}
+
+      {document && (
+        <section className="document-reader-panel" aria-labelledby="reader-result-title">
+          <div className="document-reader-heading">
+            <div>
+              <p className="eyebrow">PDF READER</p>
+              <h2 id="reader-result-title">Paper processed</h2>
+            </div>
+            <span className="reader-status">{document.readerResult?.status || "Ready"}</span>
+          </div>
+          <div className="reader-stats">
+            <div><span>Pages</span><strong>{document.pageCount ?? "—"}</strong></div>
+            <div><span>Words</span><strong>{document.readerResult?.wordCount ?? "—"}</strong></div>
+            <div><span>Paragraphs</span><strong>{document.readerResult?.paragraphCount ?? "—"}</strong></div>
+          </div>
+        </section>
       )}
 
       <div className="chat-thread" aria-live="polite" aria-busy={isLoading || isUploading}>
