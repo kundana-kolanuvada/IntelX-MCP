@@ -30,6 +30,7 @@ function renderAssistantMarkdown(markdown) {
   let paragraph = [];
   let items = [];
   let listType = null;
+  let nextOrderedNumber = 1;
 
   function flushParagraph() {
     if (paragraph.length) {
@@ -41,11 +42,13 @@ function renderAssistantMarkdown(markdown) {
   function flushList() {
     if (items.length) {
       const List = listType === "ordered" ? "ol" : "ul";
+      const start = nextOrderedNumber;
       blocks.push(
-        <List key={`list-${blocks.length}`}>
+        <List key={`list-${blocks.length}`} start={listType === "ordered" ? start : undefined}>
           {items.map((item, index) => <li key={`item-${index}`}>{renderInlineMarkdown(item)}</li>)}
         </List>,
       );
+      if (listType === "ordered") nextOrderedNumber += items.length;
       items = [];
       listType = null;
     }
@@ -70,6 +73,7 @@ function renderAssistantMarkdown(markdown) {
     } else if (heading) {
       flushParagraph();
       flushList();
+      nextOrderedNumber = 1;
       const Heading = `h${heading[1].length}`;
       blocks.push(<Heading key={`h-${blocks.length}`}>{renderInlineMarkdown(heading[2])}</Heading>);
     } else if (ordered || unordered) {
@@ -80,6 +84,7 @@ function renderAssistantMarkdown(markdown) {
       items.push((ordered || unordered)[1]);
     } else {
       flushList();
+      nextOrderedNumber = 1;
       paragraph.push(value);
     }
   }
@@ -235,6 +240,13 @@ function UploadPdf({ document, onUploaded }) {
     askQuestion(question);
   }
 
+  function handleRemoveDocument() {
+    setMessages([]);
+    setQuestion("");
+    setError("");
+    onUploaded(null);
+  }
+
   function handleComposerKeyDown(event) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -269,7 +281,7 @@ function UploadPdf({ document, onUploaded }) {
               ) : (
                 <span className="chat-document-spinner" role="status" aria-label="Rendering PDF" title="Rendering PDF" />
               )}
-              <button type="button" onClick={() => onUploaded(null)} aria-label="Remove active paper" disabled={document.status === "processing"}>
+              <button type="button" onClick={handleRemoveDocument} aria-label="Remove active paper" disabled={document.status === "processing" || isLoading}>
                 <X size={15} />
               </button>
             </div>
