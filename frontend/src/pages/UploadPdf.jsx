@@ -8,6 +8,87 @@ const suggestedQuestions = [
   "What are the key findings?",
 ];
 
+function renderInlineMarkdown(text) {
+  const tokens = text.split(/(\*\*.+?\*\*|__.+?__|`[^`]+`|\*[^*]+\*|_[^_]+_)/g);
+  return tokens.filter(Boolean).map((token, index) => {
+    const key = `inline-${index}`;
+    if ((token.startsWith("**") && token.endsWith("**")) || (token.startsWith("__") && token.endsWith("__"))) {
+      return <strong key={key}>{token.slice(2, -2)}</strong>;
+    }
+    if (token.startsWith("`") && token.endsWith("`")) {
+      return <code key={key}>{token.slice(1, -1)}</code>;
+    }
+    if ((token.startsWith("*") && token.endsWith("*")) || (token.startsWith("_") && token.endsWith("_"))) {
+      return <em key={key}>{token.slice(1, -1)}</em>;
+    }
+    return token;
+  });
+}
+
+function renderAssistantMarkdown(markdown) {
+  const blocks = [];
+  let paragraph = [];
+  let items = [];
+  let listType = null;
+
+  function flushParagraph() {
+    if (paragraph.length) {
+      blocks.push(<p key={`p-${blocks.length}`}>{renderInlineMarkdown(paragraph.join(" "))}</p>);
+      paragraph = [];
+    }
+  }
+
+  function flushList() {
+    if (items.length) {
+      const List = listType === "ordered" ? "ol" : "ul";
+      blocks.push(
+        <List key={`list-${blocks.length}`}>
+          {items.map((item, index) => <li key={`item-${index}`}>{renderInlineMarkdown(item)}</li>)}
+        </List>,
+      );
+      items = [];
+      listType = null;
+    }
+  }
+
+  const normalized = markdown
+    .replace(/\\\r?\n/g, "\n")
+    .replaceAll("\\*", "*")
+    .replaceAll("\\_", "_")
+    .replaceAll("\\`", "`")
+    .replaceAll("\\#", "#")
+    .replaceAll("\\.", ".");
+
+  for (const line of normalized.split(/\r?\n/)) {
+    const value = line.trim();
+    const heading = value.match(/^(#{1,3})\s+(.+)$/);
+    const ordered = value.match(/^\d+[.)]\s+(.+)$/);
+    const unordered = value.match(/^[-*+]\s+(.+)$/);
+
+    if (!value) {
+      flushParagraph();
+    } else if (heading) {
+      flushParagraph();
+      flushList();
+      const Heading = `h${heading[1].length}`;
+      blocks.push(<Heading key={`h-${blocks.length}`}>{renderInlineMarkdown(heading[2])}</Heading>);
+    } else if (ordered || unordered) {
+      flushParagraph();
+      const type = ordered ? "ordered" : "unordered";
+      if (listType && listType !== type) flushList();
+      listType = type;
+      items.push((ordered || unordered)[1]);
+    } else {
+      flushList();
+      paragraph.push(value);
+    }
+  }
+
+  flushParagraph();
+  flushList();
+  return blocks;
+}
+
 function UploadPdf({ document, onUploaded }) {
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState([]);
@@ -95,7 +176,7 @@ function UploadPdf({ document, onUploaded }) {
       onUploaded(null);
       setError(
         uploadError instanceof TypeError
-          ? "Could not reach the backend. The PDF upload endpoint may not be available yet."
+          ? "Could not reach the backend. Make sure it is running and try again."
           : uploadError.message,
       );
     } finally {
@@ -136,13 +217,12 @@ function UploadPdf({ document, onUploaded }) {
           id: `${Date.now()}-assistant`,
           role: "assistant",
           content: data.answer,
-          sources: Array.isArray(data.sources) ? data.sources : [],
         },
       ]);
     } catch (chatError) {
       setError(
         chatError instanceof TypeError
-          ? "The document chat service is not connected yet. Ask the team for the Module 3 chat endpoint."
+          ? "Could not reach the backend. Make sure it is running and try again."
           : chatError.message,
       );
     } finally {
@@ -234,18 +314,10 @@ function UploadPdf({ document, onUploaded }) {
                   <div className="assistant-avatar"><Bot size={18} /></div>
                 )}
                 <div className="chat-message-body">
-                  <p>{message.content}</p>
-                  {message.sources?.length > 0 && (
-                    <div className="chat-sources">
-                      <strong>Sources</strong>
-                      {message.sources.map((source, index) => (
-                        <div className="chat-source" key={`${source.page || "source"}-${index}`}>
-                          <span>{source.title || document?.name}</span>
-                          {source.page && <span>Page {source.page}</span>}
-                          {source.quote && <blockquote>{source.quote}</blockquote>}
-                        </div>
-                      ))}
-                    </div>
+                  {message.role === "assistant" ? (
+                    <div className="chat-markdown">{renderAssistantMarkdown(message.content)}</div>
+                  ) : (
+                    <p>{message.content}</p>
                   )}
                 </div>
               </article>

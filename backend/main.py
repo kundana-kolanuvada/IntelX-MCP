@@ -3,12 +3,19 @@ from typing import List
 from pathlib import Path
 from uuid import uuid4
 
-import fitz
+import pymupdf
 from agents.reader_agent import reader_agent
 from fastapi import BackgroundTasks, FastAPI, Query, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
+from agents.retriever_agent import (
+    LLMConfigurationError,
+    LLMServiceError,
+    answer_question,
+    close_llm_client,
+)
 from mcp_client.mcp_client import ArxivMCPClient
 from vector_store import index_document_pages
 
@@ -27,6 +34,11 @@ class SearchResponse(BaseModel):
     papers: List[Paper]
 
 
+class ChatRequest(BaseModel):
+    document_id: str = Field(min_length=1, max_length=100)
+    question: str = Field(min_length=1, max_length=2000)
+
+
 mcp_client = ArxivMCPClient()
 
 # Module 2: PDF Upload Configuration
@@ -42,7 +54,7 @@ DOCUMENT_STATUS: dict[str, dict] = {}
 def process_uploaded_pdf(document_id: str, file_path: Path, filename: str) -> None:
     """Extract, analyze, and index a saved PDF after the upload response."""
     try:
-        with fitz.open(file_path) as pdf_document:
+        with pymupdf.open(file_path) as pdf_document:
             page_count = len(pdf_document)
             if page_count == 0:
                 raise ValueError("PDF contains no pages.")
@@ -76,8 +88,11 @@ def process_uploaded_pdf(document_id: str, file_path: Path, filename: str) -> No
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await mcp_client.connect()
-    yield
-    await mcp_client.close()
+    try:
+        yield
+    finally:
+        close_llm_client()
+        await mcp_client.close()
 
 
 app = FastAPI(
@@ -90,7 +105,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -214,3 +229,36 @@ def get_document_status(document_id: str):
         "document_id": document_id,
         **document_status,
     }
+
+
+@app.post("/api/chat")
+async def chat_with_paper(request: ChatRequest):
+    document = DOCUMENT_STATUS.get(request.document_id)
+    if document is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Uploaded paper was not found. Please upload it again.",
+        )
+    if document["status"] == "processing":
+        raise HTTPException(
+            status_code=409,
+            detail="The paper is still being prepared. Try again shortly.",
+        )
+    if document["status"] == "failed":
+        raise HTTPException(
+            status_code=422,
+            detail="This paper could not be processed. Please upload it again.",
+        )
+
+    try:
+        return await run_in_threadpool(
+            answer_question,
+            request.document_id,
+            request.question,
+        )
+    except LLMConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LLMServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
