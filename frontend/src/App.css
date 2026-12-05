@@ -534,6 +534,34 @@ input {
   gap: 12px;
 }
 
+.papers-load-more {
+  display: flex;
+  justify-content: center;
+  padding: 20px 0 8px;
+}
+
+.papers-load-more button {
+  min-height: 40px;
+  padding: 0 20px;
+  border: 1px solid #7655e8;
+  border-radius: 8px;
+  background: white;
+  color: #6750d9;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.papers-load-more button:hover:not(:disabled) {
+  background: #f5f2ff;
+}
+
+.papers-load-more button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 .research-paper-card {
   padding: 20px 22px;
   border: 1px solid #e2e3ea;

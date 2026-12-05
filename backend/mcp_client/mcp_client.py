@@ -34,7 +34,12 @@ class ArxivMCPClient:
 
         await self.session.initialize()
 
-    async def search_papers(self, query: str, max_results: int = 5):
+    async def search_papers(
+        self,
+        query: str,
+        offset: int = 0,
+        page_size: int = 25,
+    ):
         if self.session is None:
             await self.connect()
 
@@ -42,7 +47,8 @@ class ArxivMCPClient:
             "search_papers",
             {
                 "query": query,
-                "max_results": max_results
+                "offset": offset,
+                "page_size": page_size,
             }
         )
 

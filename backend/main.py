@@ -32,6 +32,9 @@ class Paper(BaseModel):
 class SearchResponse(BaseModel):
     query: str
     papers: List[Paper]
+    offset: int
+    page_size: int
+    has_more: bool
 
 
 class ChatRequest(BaseModel):
@@ -126,7 +129,9 @@ async def search_papers(
         min_length=2,
         max_length=200,
         description="Research paper search query"
-    )
+    ),
+    offset: int = Query(0, ge=0),
+    page_size: int = Query(25, ge=1, le=50),
 ):
     q = q.strip()
 
@@ -139,7 +144,8 @@ async def search_papers(
     try:
         result = await mcp_client.search_papers(
             query=q,
-            max_results=5
+            offset=offset,
+            page_size=page_size,
         )
 
         return result

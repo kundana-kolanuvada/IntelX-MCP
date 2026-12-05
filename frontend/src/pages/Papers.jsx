@@ -2,26 +2,34 @@ import { useState } from "react";
 import { ExternalLink, Search } from "lucide-react";
 import { API_BASE_URL } from "../api.js";
 
+const PAGE_SIZE = 25;
+
 function Papers() {
   const [query, setQuery] = useState("");
+  const [searchedQuery, setSearchedQuery] = useState("");
   const [papers, setPapers] = useState([]);
   const [hasSearched, setHasSearched] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState("");
 
   async function handleSearch(event) {
     event.preventDefault();
     const searchTerm = query.trim();
 
-    if (!searchTerm || isLoading) return;
+    if (!searchTerm || isLoading || isLoadingMore) return;
 
     setError("");
     setHasSearched(true);
+    setSearchedQuery(searchTerm);
+    setPapers([]);
+    setHasMore(false);
     setIsLoading(true);
 
     try {
       const response = await fetch(
-        `${API_BASE_URL}/api/search?q=${encodeURIComponent(searchTerm)}`,
+        `${API_BASE_URL}/api/search?q=${encodeURIComponent(searchTerm)}&offset=0&page_size=${PAGE_SIZE}`,
       );
       const data = await response.json();
 
@@ -30,6 +38,7 @@ function Papers() {
       }
 
       setPapers(Array.isArray(data.papers) ? data.papers : []);
+      setHasMore(Boolean(data.has_more));
     } catch (searchError) {
       setPapers([]);
       setError(
@@ -39,6 +48,37 @@ function Papers() {
       );
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  async function handleLoadMore() {
+    const searchTerm = searchedQuery;
+    if (!searchTerm || !hasMore || isLoading || isLoadingMore) return;
+
+    setError("");
+    setIsLoadingMore(true);
+
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/search?q=${encodeURIComponent(searchTerm)}&offset=${papers.length}&page_size=${PAGE_SIZE}`,
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Could not load more papers. Please try again.");
+      }
+
+      const nextPapers = Array.isArray(data.papers) ? data.papers : [];
+      setPapers((current) => [...current, ...nextPapers]);
+      setHasMore(Boolean(data.has_more));
+    } catch (searchError) {
+      setError(
+        searchError instanceof TypeError
+          ? "Could not reach the IntelX backend. Make sure it is running at http://127.0.0.1:8000."
+          : searchError.message,
+      );
+    } finally {
+      setIsLoadingMore(false);
     }
   }
 
@@ -58,14 +98,15 @@ function Papers() {
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Try transformer or an arXiv ID"
           aria-label="Search research papers"
+          disabled={isLoading || isLoadingMore}
         />
-        <button type="submit" disabled={!query.trim() || isLoading}>
+        <button type="submit" disabled={!query.trim() || isLoading || isLoadingMore}>
           {isLoading ? "Searching..." : "Search"}
         </button>
       </form>
       <p className="search-hint">Press Enter to search arXiv.</p>
 
-      <div className="papers-results" aria-live="polite" aria-busy={isLoading}>
+      <div className="papers-results" aria-live="polite" aria-busy={isLoading || isLoadingMore}>
         {isLoading && (
           <div className="papers-message">
             <span className="loading-spinner" aria-hidden="true" />
@@ -75,7 +116,7 @@ function Papers() {
 
         {!isLoading && error && (
           <div className="papers-message papers-error" role="alert">
-            <h2>Search could not be completed</h2>
+            <h2>{papers.length > 0 ? "Could not load more papers" : "Search could not be completed"}</h2>
             <p>{error}</p>
           </div>
         )}
@@ -95,7 +136,7 @@ function Papers() {
           </div>
         )}
 
-        {!isLoading && !error && papers.length > 0 && (
+        {!isLoading && papers.length > 0 && (
           <>
             <div className="results-heading">
               <h2>Search results</h2>
@@ -125,6 +166,13 @@ function Papers() {
                 );
               })}
             </div>
+            {hasMore && (
+              <div className="papers-load-more">
+                <button type="button" onClick={handleLoadMore} disabled={isLoadingMore}>
+                  {isLoadingMore ? "Loading more..." : "Load more papers"}
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
