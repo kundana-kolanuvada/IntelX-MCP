@@ -7,3 +7,4 @@ arxiv
 PyMuPDF
 python-multipart
 chromadb
+openai
