@@ -52,6 +52,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
 DOCUMENT_STATUS: dict[str, dict] = {}
+DOCUMENT_TEXT: dict[str, str] = {}
 
 
 def process_uploaded_pdf(document_id: str, file_path: Path, filename: str) -> None:
@@ -64,6 +65,8 @@ def process_uploaded_pdf(document_id: str, file_path: Path, filename: str) -> No
             page_texts = [page.get_text("text") for page in pdf_document]
 
         extracted_text = "\n\n".join(page_texts)
+        DOCUMENT_TEXT[document_id] = extracted_text
+
         reader_result = reader_agent(extracted_text, filename)
         indexed_chunks = index_document_pages(document_id, filename, page_texts)
 
