@@ -8,3 +8,4 @@ PyMuPDF
 python-multipart
 chromadb
 openai
+langgraph
