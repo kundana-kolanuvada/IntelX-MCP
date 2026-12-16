@@ -205,7 +205,11 @@ function UploadPdf({ document, onUploaded }) {
       const response = await fetch(`${API_BASE_URL}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ document_id: document.id, question: cleanQuestion }),
+        body: JSON.stringify({
+          document_id: document.id,
+          question: cleanQuestion,
+          task: "read",
+        }),
       });
       const data = await response.json();
 
@@ -292,7 +296,7 @@ function UploadPdf({ document, onUploaded }) {
       {!document && (
         <div className="chat-upload-prompt">
           <FileText size={20} aria-hidden="true" />
-          <p>Attach a PDF to start a conversation grounded in your paper.</p>
+          <p>Attach a PDF to start a conversation.</p>
           <button type="button" onClick={() => inputRef.current?.click()} disabled={isUploading}>
             <Paperclip size={16} aria-hidden="true" /> {isUploading ? "Uploading..." : "Attach PDF"}
           </button>

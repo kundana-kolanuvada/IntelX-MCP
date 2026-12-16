@@ -8,16 +8,16 @@ from agents.reader_agent import reader_agent
 from fastapi import BackgroundTasks, FastAPI, Query, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from starlette.concurrency import run_in_threadpool
 
-from agents.retriever_agent import (
+from retriever import (
     LLMConfigurationError,
     LLMServiceError,
-    answer_question,
     close_llm_client,
 )
 from mcp_client.mcp_client import ArxivMCPClient
 from vector_store import index_document_pages
+from graph.workflow import research_graph
+from agents.supervisor import close_supervisor_client
 
 
 class Paper(BaseModel):
@@ -38,8 +38,11 @@ class SearchResponse(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    document_id: str = Field(min_length=1, max_length=100)
+    document_id: str | None = Field(default=None, min_length=1, max_length=100)
+    document_ids: List[str] = Field(default_factory=list, max_length=10)
     question: str = Field(min_length=1, max_length=2000)
+    task: str | None = None
+    context: dict = Field(default_factory=dict)
 
 
 mcp_client = ArxivMCPClient()
@@ -98,6 +101,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         close_llm_client()
+        close_supervisor_client()
         await mcp_client.close()
 
 
@@ -145,19 +149,34 @@ async def search_papers(
         )
 
     try:
-        result = await mcp_client.search_papers(
-            query=q,
-            offset=offset,
-            page_size=page_size,
+        result = await research_graph.ainvoke(
+            {
+                "query": q,
+                "document_ids": [],
+                "context": {
+                    "offset": offset,
+                    "page_size": page_size,
+                },
+                "task": "search",
+            },
+            config={"configurable": {"mcp_client": mcp_client}},
         )
+        output = result.get("output", {})
+        if output.get("status") != "ok":
+            raise HTTPException(
+                status_code=502,
+                detail=output.get("error") or "ArXiv search could not be completed.",
+            )
 
-        return result
+        return output.get("data", {})
 
-    except Exception as e:
+    except HTTPException:
+        raise
+    except Exception as exc:
         raise HTTPException(
             status_code=500,
-            detail=f"MCP search failed: {str(e)}"
-        )
+            detail=f"Supervisor search failed: {str(exc)}",
+        ) from exc
 
 
 # Module 2: PDF Upload and Text Extraction
@@ -242,29 +261,47 @@ def get_document_status(document_id: str):
 
 @app.post("/api/chat")
 async def chat_with_paper(request: ChatRequest):
-    document = DOCUMENT_STATUS.get(request.document_id)
-    if document is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Uploaded paper was not found. Please upload it again.",
-        )
-    if document["status"] == "processing":
-        raise HTTPException(
-            status_code=409,
-            detail="The paper is still being prepared. Try again shortly.",
-        )
-    if document["status"] == "failed":
-        raise HTTPException(
-            status_code=422,
-            detail="This paper could not be processed. Please upload it again.",
-        )
+    document_ids = list(dict.fromkeys(
+        ([request.document_id] if request.document_id else []) + request.document_ids
+    ))
+
+    for document_id in document_ids:
+        document = DOCUMENT_STATUS.get(document_id)
+        if document is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Uploaded paper '{document_id}' was not found. Please upload it again.",
+            )
+        if document["status"] == "processing":
+            raise HTTPException(
+                status_code=409,
+                detail="A selected paper is still being prepared. Try again shortly.",
+            )
+        if document["status"] == "failed":
+            raise HTTPException(
+                status_code=422,
+                detail="A selected paper could not be processed. Please upload it again.",
+            )
 
     try:
-        return await run_in_threadpool(
-            answer_question,
-            request.document_id,
-            request.question,
+        result = await research_graph.ainvoke(
+            {
+                "query": request.question,
+                "document_ids": document_ids,
+                "context": request.context,
+                "task": request.task,
+            },
+            config={"configurable": {"mcp_client": mcp_client}},
         )
+        output = result.get("output", {})
+        if output.get("status") != "ok":
+            raise HTTPException(
+                status_code=422,
+                detail=output.get("error") or "The selected agent could not complete the request.",
+            )
+        return {"answer": output.get("content", "")}
+    except HTTPException:
+        raise
     except LLMConfigurationError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:

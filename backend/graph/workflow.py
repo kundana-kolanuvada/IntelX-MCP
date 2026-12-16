@@ -7,11 +7,14 @@ from langgraph.graph import END, START, StateGraph
 from agents.supervisor import supervisor_node
 from langchain_core.runnables import RunnableConfig
 from agents.search_agent import search_agent
-from agents.reader_agent import reader_agent
+from agents.compare_agent import compare_agent
+from agents.notes_agent import notes_agent
+from retriever import answer_question
+from starlette.concurrency import run_in_threadpool
 
 
 AgentTask = Literal["search", "read", "compare", "notes"]
-AgentStatus = Literal["ok", "error", "not_implemented"]
+AgentStatus = Literal["ok", "error"]
 
 
 class AgentInput(TypedDict):
@@ -60,17 +63,6 @@ def _agent_input(state: ResearchState, task: AgentTask) -> AgentInput:
     }
 
 
-def _placeholder_output(task: AgentTask) -> AgentOutput:
-    """Return the shared shape until the corresponding agent is connected."""
-    return {
-        "status": "not_implemented",
-        "content": "",
-        "data": {},
-        "error": f"The {task} agent has not been connected yet.",
-    }
-
-
-
 async def search_agent_node(
     state: ResearchState,
     config: RunnableConfig,
@@ -95,60 +87,46 @@ async def search_agent_node(
 
 
 
-def reader_agent_node(state: ResearchState) -> dict:
+async def reader_agent_node(state: ResearchState) -> dict:
     agent_input = _agent_input(state, "read")
-    context = agent_input.get("context", {})
-
-    extracted_text = context.get("extracted_text", "")
-    filename = context.get("filename", "")
-
-    if not extracted_text or not filename:
+    document_ids = agent_input["document_ids"]
+    if not document_ids:
         return {
             "output": {
                 "status": "error",
                 "content": "",
                 "data": {},
-                "error": "Extracted PDF text and filename are required.",
+                "error": "Upload a paper before asking questions about it.",
             }
         }
 
-    try:
-        result = reader_agent(extracted_text, filename)
-
-        return {
-            "output": {
-                "status": "ok",
-                "content": result["content"],
-                "data": result,
-                "error": None,
-            }
+    result = await run_in_threadpool(
+        answer_question,
+        document_ids[0],
+        agent_input["query"],
+    )
+    return {
+        "output": {
+            "status": "ok",
+            "content": result["answer"],
+            "data": {},
+            "error": None,
         }
-
-    except (ValueError, TypeError) as exc:
-        return {
-            "output": {
-                "status": "error",
-                "content": "",
-                "data": {},
-                "error": str(exc),
-            }
-        }
+    }
 
 
 def compare_agent_node(state: ResearchState) -> dict:
     agent_input = _agent_input(state, "compare")
-    # Person 3: call the Compare agent with agent_input and return AgentOutput.
-    return {"output": _placeholder_output(agent_input["task"])}
+    return {"output": compare_agent(agent_input)}
 
 
 def notes_agent_node(state: ResearchState) -> dict:
     agent_input = _agent_input(state, "notes")
-    # Person 3: call the Notes agent with agent_input and return AgentOutput.
-    return {"output": _placeholder_output(agent_input["task"])}
+    return {"output": notes_agent(agent_input)}
 
 
 def build_supervisor_graph():
-    """Build the routing graph; the chat endpoint is integrated separately."""
+    """Build the graph used by the search and chat API endpoints."""
     workflow = StateGraph(ResearchState)
     workflow.add_node("supervisor", supervisor_node)
     workflow.add_node("search_agent", search_agent_node)

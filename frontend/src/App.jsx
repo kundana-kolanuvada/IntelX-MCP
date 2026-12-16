@@ -110,25 +110,6 @@ function App() {
         {/* Feature Cards */}
         <section className="feature-grid">
 
-          {/* Upload PDF */}
-          <button
-            className="feature-card"
-            type="button"
-            onClick={() => setCurrentPage("upload")}
-          >
-
-            <div className="feature-icon purple">
-              <Upload size={20} />
-            </div>
-
-            <div>
-              <h3>Upload PDF</h3>
-              <p>Upload and analyze your papers</p>
-            </div>
-
-          </button>
-
-
           {/* Search Papers */}
           <button
             className="feature-card"
@@ -147,6 +128,23 @@ function App() {
 
           </button>
 
+          {/* Upload PDF */}
+          <button
+            className="feature-card"
+            type="button"
+            onClick={() => setCurrentPage("upload")}
+          >
+
+            <div className="feature-icon purple">
+              <Upload size={20} />
+            </div>
+
+            <div>
+              <h3>Upload PDF</h3>
+              <p>Upload and analyze your papers</p>
+            </div>
+
+          </button>
 
           {/* Compare Papers */}
           <div className="feature-card">

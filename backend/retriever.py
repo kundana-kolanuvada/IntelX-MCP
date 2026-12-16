@@ -1,5 +1,7 @@
 """Retrieve paper passages and generate answers grounded in those passages."""
 
+import re
+
 from openai import (
     APIConnectionError,
     AuthenticationError,
@@ -23,6 +25,7 @@ class LLMServiceError(Exception):
 
 
 _client: OpenAI | None = None
+RELEVANCE_DISTANCE_THRESHOLD = 0.95
 
 
 def _get_client() -> OpenAI:
@@ -107,11 +110,17 @@ def _retrieve_chunks(
             key=lambda chunk: (chunk["page"], chunk["chunk"]),
         )
 
-    return retrieve_relevant_chunks(
+    chunks = retrieve_relevant_chunks(
         document_id,
         question,
-        n_results=4,
+        n_results=8,
     )
+    return [
+        chunk
+        for chunk in chunks
+        if chunk.get("distance") is None
+        or chunk["distance"] <= RELEVANCE_DISTANCE_THRESHOLD
+    ]
 
 
 def _build_context(chunks: list[dict]) -> str:
@@ -138,12 +147,19 @@ CORE RULES:
 1. SOURCE-BASED ANSWERING
 
 - Use only the information explicitly available in the supplied excerpts.
+- Treat an excerpt as evidence only when it directly supports the claim being made.
 - Do not use external knowledge, assumptions, or information from your
   training data.
 - Do not invent facts, explanations, experimental results, statistics,
   equations, author names, publication details, or conclusions.
 - If the required information is not available in the excerpts, clearly
   state that the requested information could not be found in the uploaded paper.
+- If the excerpts are only loosely related to the question, say the paper does
+  not provide enough relevant information instead of trying to answer anyway.
+- For every factual sentence or numbered item, append an internal evidence tag
+  in the exact format [[E1]], [[E2]], using only the supplied excerpt numbers.
+- Never invent evidence tags. If no excerpt supports an answer, return only
+  [[INSUFFICIENT_EVIDENCE]].
 
 2. ACCURACY AND CONTEXT
 
@@ -248,8 +264,8 @@ def answer_question(document_id: str, question: str) -> dict[str, str]:
 
     if not chunks:
         raise ValueError(
-            "No indexed text was found for this paper. "
-            "Try uploading it again."
+            "No sufficiently relevant text was found in this paper for that question. "
+            "Try rephrasing the question or checking that the PDF contains searchable text."
         )
 
     # Step 2: Prepare the retrieved context.
@@ -270,8 +286,12 @@ The following excerpts were retrieved from the user's uploaded research paper.
 {clean_question}
 </user_question>
 
-Answer the question by following all system instructions.
-Use only the retrieved paper excerpts.
+Answer the question using only claims directly supported by the retrieved
+paper excerpts. If they do not directly support an answer, say that the paper
+does not provide enough relevant information. Do not guess or fill gaps.
+Put an internal evidence tag such as [[E1]] after every factual statement.
+Use only the excerpt numbers shown above. If the evidence is insufficient,
+return only [[INSUFFICIENT_EVIDENCE]].
 """
 
     # Step 5: Configure completion settings.
@@ -301,7 +321,7 @@ Use only the retrieved paper excerpts.
                     "content": prompt,
                 },
             ],
-            temperature=0.2,
+            temperature=0,
             **completion_options,
         )
 
@@ -365,6 +385,23 @@ Use only the retrieved paper excerpts.
             "The model returned no answer text. "
             "Please try again or ask a shorter question."
         )
+
+    if "[[INSUFFICIENT_EVIDENCE]]" in answer:
+        return {
+            "answer": "The retrieved text from this paper does not provide enough information to answer that reliably.",
+        }
+
+    evidence_tags = re.findall(r"\[\[E(\d+)\]\]", answer)
+    valid_excerpt_numbers = set(range(1, len(chunks) + 1))
+    cited_excerpt_numbers = {int(tag) for tag in evidence_tags}
+    if not cited_excerpt_numbers or not cited_excerpt_numbers.issubset(valid_excerpt_numbers):
+        return {
+            "answer": "The retrieved text from this paper does not provide enough information to answer that reliably.",
+        }
+
+    # Keep evidence markers for server-side validation, but do not display sources
+    # or citation markers in the chat UI.
+    answer = re.sub(r"\s*\[\[E\d+\]\]", "", answer).strip()
 
     return {
         "answer": answer,
