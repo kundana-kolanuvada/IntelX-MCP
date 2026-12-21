@@ -44,6 +44,13 @@ class ChatRequest(BaseModel):
     task: str | None = None
     context: dict = Field(default_factory=dict)
 
+class CompareRequest(BaseModel):
+    document_ids: List[str] = Field(min_length=2, max_length=10)
+    question: str = Field(
+        default="Compare the methodology, datasets, results, and limitations of the uploaded research papers.",
+        max_length=2000,
+    )
+
 
 mcp_client = ArxivMCPClient()
 
@@ -308,3 +315,73 @@ async def chat_with_paper(request: ChatRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except LLMServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.post("/api/compare")
+async def compare_uploaded_papers(request: CompareRequest):
+    document_ids = list(dict.fromkeys(request.document_ids))
+
+    if len(document_ids) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="At least two different document IDs are required.",
+        )
+
+    for document_id in document_ids:
+        document = DOCUMENT_STATUS.get(document_id)
+
+        if document is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Document '{document_id}' was not found.",
+            )
+
+        if document["status"] == "processing":
+            raise HTTPException(
+                status_code=409,
+                detail="A selected paper is still being processed.",
+            )
+
+        if document["status"] == "failed":
+            raise HTTPException(
+                status_code=422,
+                detail="A selected paper could not be processed.",
+            )
+
+    try:
+        result = await research_graph.ainvoke(
+            {
+                "query": request.question,
+                "document_ids": document_ids,
+                "context": {},
+                "task": "compare",
+            },
+            config={"configurable": {"mcp_client": mcp_client}},
+        )
+
+        output = result.get("output", {})
+
+        if output.get("status") != "ok":
+            raise HTTPException(
+                status_code=422,
+                detail=output.get("error") or "Paper comparison failed.",
+            )
+
+        return {
+            "status": "ok",
+            "comparison": output.get("content", ""),
+            "data": output.get("data", {}),
+        }
+
+    except HTTPException:
+        raise
+    except LLMConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except LLMServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Paper comparison failed: {str(exc)}",
+        ) from exc
+
