@@ -5,7 +5,6 @@ import {
   Upload,
   GitCompare,
   BookOpen,
-  StickyNote,
   Settings,
   Search,
   Sparkles,
@@ -77,12 +76,6 @@ function App() {
             <span>Literature Review</span>
           </button>
 
-          <button className="nav-item">
-            <StickyNote size={20} />
-            <span>Notes</span>
-          </button>
-
-
         </nav>
 
         <button className="nav-item settings">
@@ -100,9 +93,9 @@ function App() {
         ) : currentPage === "upload" ? (
           <UploadPdf document={uploadedDocument} onUploaded={setUploadedDocument} />
         ) : currentPage === "compare" ? (
-          <ResearchWorkspace initialDocument={uploadedDocument} initialMode="compare" />
+          <ResearchWorkspace key="compare" initialDocument={uploadedDocument} initialMode="compare" />
         ) : currentPage === "literature" ? (
-          <ResearchWorkspace initialDocument={uploadedDocument} initialMode="literature" />
+          <ResearchWorkspace key="literature" initialDocument={uploadedDocument} initialMode="literature" />
         ) : (
           <>
 

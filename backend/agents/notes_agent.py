@@ -11,6 +11,7 @@ def notes_agent(agent_input: dict[str, Any]) -> dict[str, Any]:
 
     query = agent_input.get("query", "").strip()
     document_ids = agent_input.get("document_ids", [])
+    comparison_summary = agent_input.get("context", {}).get("comparison_summary", "")
 
     if not query:
         return {
@@ -86,17 +87,20 @@ def notes_agent(agent_input: dict[str, Any]) -> dict[str, Any]:
                 {
                     "role": "system",
                     "content": (
-                        "You are a research notes assistant. "
-                        "Create clear, well-organized notes using only "
-                        "the supplied document text. Include headings, "
-                        "important concepts, key points, and a short "
-                        "summary. Do not invent information."
+                        "You are a research synthesis assistant. Create clear, well-organized "
+                        "research notes or a literature-review draft as requested, using only "
+                        "the supplied document text and comparison summary. For a literature "
+                        "review, include an overview, cross-paper synthesis, differences, "
+                        "limitations or gaps, and a conclusion. Cite claims with the supplied "
+                        "document filename and page number, for example [paper.pdf, p. 3]. "
+                        "Do not invent facts or citation details."
                     ),
                 },
                 {
                     "role": "user",
                     "content": (
                         f"Generate research notes about: {query}\n\n"
+                        + (f"Comparison across the selected papers:\n{comparison_summary}\n\n" if comparison_summary else "")
                         + "\n\n".join(document_context)
                     ),
                 },

@@ -4,10 +4,12 @@ from pathlib import Path
 from uuid import uuid4
 
 import pymupdf
+from openai import OpenAI
 from agents.reader_agent import reader_agent
 from fastapi import BackgroundTasks, FastAPI, Query, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from config import GROQ_API_KEY, GROQ_MODEL
 
 from retriever import (
     LLMConfigurationError,
@@ -50,6 +52,20 @@ class CompareRequest(BaseModel):
         default="Compare the methodology, datasets, results, and limitations of the uploaded research papers.",
         max_length=2000,
     )
+
+
+class LiteraturePaper(BaseModel):
+    id: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=1000)
+    authors: List[str] = Field(default_factory=list, max_length=50)
+    abstract: str = Field(min_length=1, max_length=12000)
+    published: str = Field(default="", max_length=100)
+    url: str = Field(default="", max_length=1000)
+
+
+class TopicLiteratureReviewRequest(BaseModel):
+    topic: str = Field(min_length=2, max_length=500)
+    papers: List[LiteraturePaper] = Field(min_length=2, max_length=5)
 
 
 mcp_client = ArxivMCPClient()
@@ -302,7 +318,10 @@ async def chat_with_paper(request: ChatRequest):
                 status_code=422,
                 detail=output.get("error") or "The selected agent could not complete the request.",
             )
-        return {"answer": output.get("content", "")}
+        return {
+            "answer": output.get("content", ""),
+            "data": output.get("data", {}),
+        }
     except HTTPException:
         raise
     except LLMConfigurationError as exc:
@@ -379,5 +398,75 @@ async def compare_uploaded_papers(request: CompareRequest):
         raise HTTPException(
             status_code=500,
             detail=f"Paper comparison failed: {str(exc)}",
+        ) from exc
+
+
+@app.post("/api/literature-review/topic")
+async def generate_topic_literature_review(request: TopicLiteratureReviewRequest):
+    """Compare selected arXiv search results and draft a cited abstract-based review."""
+    if not GROQ_API_KEY:
+        raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured.")
+
+    papers = request.papers
+    paper_context = "\n\n".join(
+        f"Paper [{index}]:\n"
+        f"Title: {paper.title}\n"
+        f"Authors: {', '.join(paper.authors) or 'Not listed'}\n"
+        f"Year: {paper.published[:4] or 'Not listed'}\n"
+        f"Abstract: {paper.abstract}"
+        for index, paper in enumerate(papers, start=1)
+    )
+
+    try:
+        client = OpenAI(
+            api_key=GROQ_API_KEY,
+            base_url="https://api.groq.com/openai/v1",
+        )
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Write a concise, comparative literature review using only the supplied "
+                        "paper titles and abstracts. Compare methods and findings where the "
+                        "abstracts support it, identify limitations and research gaps, and do "
+                        "not invent details. Cite supplied papers inline only as [1], [2], etc. "
+                        "Use headings for Overview, Comparative Findings, Research Gaps, and "
+                        "Conclusion. State that evidence is abstract-level when relevant."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": f"Review topic: {request.topic}\n\nSelected papers:\n{paper_context}",
+                },
+            ],
+            temperature=0.2,
+        )
+        review = (response.choices[0].message.content or "").strip()
+        if not review:
+            raise HTTPException(status_code=502, detail="The model returned an empty literature review.")
+
+        references = []
+        for index, paper in enumerate(papers, start=1):
+            authors = ", ".join(paper.authors) or "Authors not listed"
+            year = paper.published[:4] or "n.d."
+            paper_id = paper.id.rstrip("/").rsplit("/", 1)[-1]
+            reference = f"[{index}] {authors} ({year}). {paper.title}. arXiv:{paper_id}."
+            if paper.url:
+                reference += f" {paper.url}"
+            references.append(reference)
+
+        return {
+            "literature_review": f"{review}\n\nReferences\n" + "\n".join(references),
+            "paper_count": len(papers),
+            "evidence_level": "titles and abstracts",
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not generate the topic-based literature review: {str(exc)}",
         ) from exc
 
