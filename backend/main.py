@@ -1,15 +1,17 @@
 from contextlib import asynccontextmanager
 from typing import List
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import pymupdf
-from openai import OpenAI
 from agents.reader_agent import reader_agent
+from agents.compare_agent import DEFAULT_COMPARISON_QUERY
 from fastapi import BackgroundTasks, FastAPI, Query, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from config import GROQ_API_KEY, GROQ_MODEL
+from starlette.concurrency import run_in_threadpool
 
 from retriever import (
     LLMConfigurationError,
@@ -29,6 +31,7 @@ class Paper(BaseModel):
     abstract: str
     published: str
     url: str
+    pdf_url: str | None = None
 
 
 class SearchResponse(BaseModel):
@@ -49,7 +52,7 @@ class ChatRequest(BaseModel):
 class CompareRequest(BaseModel):
     document_ids: List[str] = Field(min_length=2, max_length=5)
     question: str = Field(
-        default="Compare the methodology, datasets, results, and limitations of the uploaded research papers.",
+        default=DEFAULT_COMPARISON_QUERY,
         max_length=2000,
     )
 
@@ -61,6 +64,7 @@ class LiteraturePaper(BaseModel):
     abstract: str = Field(min_length=1, max_length=12000)
     published: str = Field(default="", max_length=100)
     url: str = Field(default="", max_length=1000)
+    pdf_url: str | None = Field(default=None, max_length=1000)
 
 
 class TopicLiteratureReviewRequest(BaseModel):
@@ -78,6 +82,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 DOCUMENT_STATUS: dict[str, dict] = {}
 DOCUMENT_TEXT: dict[str, str] = {}
+ARXIV_DOCUMENT_CACHE: dict[str, str] = {}
 
 
 def process_uploaded_pdf(document_id: str, file_path: Path, filename: str) -> None:
@@ -114,6 +119,52 @@ def process_uploaded_pdf(document_id: str, file_path: Path, filename: str) -> No
             "filename": filename,
             "detail": str(exc) or "The PDF could not be processed.",
         }
+
+
+def download_and_index_arxiv_paper(paper: dict) -> str:
+    """Download one verified arXiv PDF, extract every page, and index it in ChromaDB."""
+    paper_id = paper["id"]
+    cached_id = ARXIV_DOCUMENT_CACHE.get(paper_id)
+    if cached_id and DOCUMENT_STATUS.get(cached_id, {}).get("status") == "ready":
+        return cached_id
+
+    pdf_url = paper.get("pdf_url")
+    parsed_url = urlparse(pdf_url or "")
+    if parsed_url.scheme != "https" or parsed_url.hostname not in {"arxiv.org", "export.arxiv.org"}:
+        raise ValueError(f"arXiv did not provide a valid PDF URL for '{paper.get('title', paper_id)}'.")
+
+    normalized_id = paper_id.split("/abs/", 1)[-1].replace("/", "-")
+    filename = f"arxiv-{normalized_id}.pdf"
+    document_id = str(uuid4())
+    file_path = UPLOAD_DIR / f"{document_id}.pdf"
+    request = Request(
+        pdf_url,
+        headers={"User-Agent": "IntelX-Research-Assistant/1.0"},
+    )
+
+    try:
+        with urlopen(request, timeout=90) as response, file_path.open("wb") as saved_file:
+            final_host = urlparse(response.geturl()).hostname
+            if final_host not in {"arxiv.org", "export.arxiv.org"}:
+                raise ValueError("The arXiv PDF request redirected to an unexpected host.")
+
+            first_chunk = response.read(1024 * 1024)
+            if not first_chunk.startswith(b"%PDF-"):
+                raise ValueError(f"The downloaded file for '{filename}' is not a valid PDF.")
+            saved_file.write(first_chunk)
+            while chunk := response.read(1024 * 1024):
+                saved_file.write(chunk)
+    except Exception:
+        file_path.unlink(missing_ok=True)
+        raise
+
+    process_uploaded_pdf(document_id, file_path, filename)
+    status = DOCUMENT_STATUS.get(document_id, {})
+    if status.get("status") != "ready":
+        raise ValueError(status.get("detail") or f"Could not extract and index '{filename}'.")
+
+    ARXIV_DOCUMENT_CACHE[paper_id] = document_id
+    return document_id
 
 
 @asynccontextmanager
@@ -403,64 +454,88 @@ async def compare_uploaded_papers(request: CompareRequest):
 
 @app.post("/api/literature-review/topic")
 async def generate_topic_literature_review(request: TopicLiteratureReviewRequest):
-    """Compare selected arXiv search results and draft a cited abstract-based review."""
-    if not GROQ_API_KEY:
-        raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured.")
-
-    papers = request.papers
-    paper_context = "\n\n".join(
-        f"Paper [{index}]:\n"
-        f"Title: {paper.title}\n"
-        f"Authors: {', '.join(paper.authors) or 'Not listed'}\n"
-        f"Year: {paper.published[:4] or 'Not listed'}\n"
-        f"Abstract: {paper.abstract}"
-        for index, paper in enumerate(papers, start=1)
-    )
-
+    """Fetch selected arXiv full texts, compare them, and create a RAG review draft."""
     try:
-        client = OpenAI(
-            api_key=GROQ_API_KEY,
-            base_url="https://api.groq.com/openai/v1",
-        )
-        response = client.chat.completions.create(
-            model=GROQ_MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Write a concise, comparative literature review using only the supplied "
-                        "paper titles and abstracts. Compare methods and findings where the "
-                        "abstracts support it, identify limitations and research gaps, and do "
-                        "not invent details. Cite supplied papers inline only as [1], [2], etc. "
-                        "Use headings for Overview, Comparative Findings, Research Gaps, and "
-                        "Conclusion. State that evidence is abstract-level when relevant."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": f"Review topic: {request.topic}\n\nSelected papers:\n{paper_context}",
-                },
-            ],
-            temperature=0.2,
-        )
-        review = (response.choices[0].message.content or "").strip()
-        if not review:
-            raise HTTPException(status_code=502, detail="The model returned an empty literature review.")
+        topic = request.topic.strip()
+        selected_ids = list(dict.fromkeys(paper.id for paper in request.papers))
+        if len(topic) < 2:
+            raise HTTPException(status_code=422, detail="Enter a research topic with at least two characters.")
+        if len(selected_ids) < 2:
+            raise HTTPException(status_code=422, detail="Select at least two different papers.")
 
-        references = []
-        for index, paper in enumerate(papers, start=1):
-            authors = ", ".join(paper.authors) or "Authors not listed"
-            year = paper.published[:4] or "n.d."
-            paper_id = paper.id.rstrip("/").rsplit("/", 1)[-1]
-            reference = f"[{index}] {authors} ({year}). {paper.title}. arXiv:{paper_id}."
-            if paper.url:
-                reference += f" {paper.url}"
-            references.append(reference)
+        search_results = await mcp_client.search_papers(
+            query=topic,
+            offset=0,
+            page_size=5,
+        )
+        available_papers = {
+            paper.get("id"): paper
+            for paper in search_results.get("papers", [])
+        }
+        missing_ids = [paper_id for paper_id in selected_ids if paper_id not in available_papers]
+        if missing_ids:
+            raise HTTPException(
+                status_code=422,
+                detail="Some selected papers are no longer in the top five search results. Search again and select papers from the current results.",
+            )
 
+        selected_papers = [available_papers[paper_id] for paper_id in selected_ids]
+        document_ids = []
+        for paper in selected_papers:
+            try:
+                document_id = await run_in_threadpool(download_and_index_arxiv_paper, paper)
+            except Exception as exc:
+                title = paper.get("title", paper.get("id", "selected paper"))
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Could not download or process '{title}': {str(exc)}",
+                ) from exc
+            document_ids.append(document_id)
+
+        comparison_state = await research_graph.ainvoke(
+            {
+                "query": (
+                    f"For a literature review about {topic}, compare the selected papers' "
+                    "research questions, methods, findings, limitations, and gaps."
+                ),
+                "document_ids": document_ids,
+                "context": {},
+                "task": "compare",
+            },
+            config={"configurable": {"mcp_client": mcp_client}},
+        )
+        comparison_output = comparison_state.get("output", {})
+        if comparison_output.get("status") != "ok":
+            raise HTTPException(
+                status_code=502,
+                detail=comparison_output.get("error") or "The selected papers could not be compared.",
+            )
+
+        review_state = await research_graph.ainvoke(
+            {
+                "query": (
+                    f"Write a structured literature review about {topic} using the full text "
+                    "of the selected papers. Synthesize themes and findings across papers, discuss "
+                    "methodological differences and limitations, identify research gaps, and conclude."
+                ),
+                "document_ids": document_ids,
+                "context": {"comparison_summary": comparison_output.get("content", "")},
+                "task": "notes",
+            },
+            config={"configurable": {"mcp_client": mcp_client}},
+        )
+        review_output = review_state.get("output", {})
+        if review_output.get("status") != "ok" or not review_output.get("content", "").strip():
+            raise HTTPException(
+                status_code=502,
+                detail=review_output.get("error") or "The literature review could not be generated.",
+            )
         return {
-            "literature_review": f"{review}\n\nReferences\n" + "\n".join(references),
-            "paper_count": len(papers),
-            "evidence_level": "titles and abstracts",
+            "literature_review": review_output["content"],
+            "comparison": comparison_output.get("content", ""),
+            "paper_count": len(document_ids),
+            "evidence_level": "full text",
+            "data": review_output.get("data", {}),
         }
     except HTTPException:
         raise

@@ -12,6 +12,8 @@ def notes_agent(agent_input: dict[str, Any]) -> dict[str, Any]:
     query = agent_input.get("query", "").strip()
     document_ids = agent_input.get("document_ids", [])
     comparison_summary = agent_input.get("context", {}).get("comparison_summary", "")
+    if len(comparison_summary) > 2500:
+        comparison_summary = comparison_summary[:2500] + "…"
 
     if not query:
         return {
@@ -40,12 +42,37 @@ def notes_agent(agent_input: dict[str, Any]) -> dict[str, Any]:
     document_context = []
     sources = []
 
+    is_literature_review = "literature review" in query.casefold()
+    if is_literature_review:
+        system_prompt = (
+            "You are an academic literature-review writer. Use only the supplied full-text "
+            "evidence and comparison summary. Return a clear Markdown document with no tables. "
+            "Use this section order: # Literature Review: [topic]; ## 1. Introduction; "
+            "## 2. Paper Summaries; ## 3. Cross-Paper Synthesis; "
+            "## 4. Methodological Differences; ## 5. Limitations and Research Gaps; "
+            "## 6. Future Directions; and ## 7. Conclusion. Under Paper Summaries, include "
+            "every supplied paper separately. Give each one a numbered ### heading using its "
+            "title or source filename, followed by these exact bold labels on separate lines: "
+            "**Research Question**, **Methodology**, **Key Findings**, and **Limitations**. "
+            "Use concise bullets under Methodology, Key Findings, and Limitations when helpful. "
+            "If a detail is not supported by the retrieved text, write 'Not reported in the "
+            "retrieved text' instead of guessing. Compare the papers directly in the synthesis "
+            "and methods sections. Use inline source markers with the exact supplied filename "
+            "and page number, such as [paper.pdf, p. 3]. Do not invent evidence or sources."
+        )
+    else:
+        system_prompt = (
+            "You are a research notes assistant. Create clear, well-organized notes using only "
+            "the supplied document text. Include headings, important concepts, key points, and "
+            "a short summary. Do not invent information."
+        )
+
     try:
         for document_id in document_ids:
             chunks = retrieve_relevant_chunks(
                 document_id=document_id,
                 question=query,
-                n_results=5,
+                n_results=3,
             )
 
             if not chunks:
@@ -86,15 +113,7 @@ def notes_agent(agent_input: dict[str, Any]) -> dict[str, Any]:
             messages=[
                 {
                     "role": "system",
-                    "content": (
-                        "You are a research synthesis assistant. Create clear, well-organized "
-                        "research notes or a literature-review draft as requested, using only "
-                        "the supplied document text and comparison summary. For a literature "
-                        "review, include an overview, cross-paper synthesis, differences, "
-                        "limitations or gaps, and a conclusion. Cite claims with the supplied "
-                        "document filename and page number, for example [paper.pdf, p. 3]. "
-                        "Do not invent facts or citation details."
-                    ),
+                    "content": system_prompt,
                 },
                 {
                     "role": "user",
@@ -106,6 +125,7 @@ def notes_agent(agent_input: dict[str, Any]) -> dict[str, Any]:
                 },
             ],
             temperature=0.2,
+            max_tokens=1800,
         )
 
         notes = response.choices[0].message.content or ""

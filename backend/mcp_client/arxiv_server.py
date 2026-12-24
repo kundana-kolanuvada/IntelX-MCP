@@ -44,7 +44,8 @@ def search_papers(query: str, offset: int = 0, page_size: int = 25) -> dict:
                 "authors": [author.name for author in result.authors],
                 "abstract": result.summary,
                 "published": result.published.isoformat(),
-                "url": result.entry_id
+                "url": result.entry_id,
+                "pdf_url": result.pdf_url,
             })
 
     has_more = len(results) > page_size

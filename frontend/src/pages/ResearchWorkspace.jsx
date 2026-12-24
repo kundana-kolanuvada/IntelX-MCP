@@ -30,6 +30,91 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function renderInlineMarkdown(text) {
+  const normalized = text
+    .replace(/\\([*_`#])/g, "$1")
+    .replace(/&lt;br\s*\/?&gt;/gi, "\n")
+    .replace(/<br\s*\/?\s*>/gi, "\n");
+  return normalized.split(/(\n|\*\*[^*]+\*\*|__[^_]+__|`[^`]+`)/g).filter(Boolean).map((part, index) => {
+    if (part === "\n") return <br key={index} />;
+    if ((part.startsWith("**") && part.endsWith("**")) || (part.startsWith("__") && part.endsWith("__"))) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`")) return <code key={index}>{part.slice(1, -1)}</code>;
+    return part;
+  });
+}
+
+function renderReviewMarkdown(markdown) {
+  const lines = markdown.replace(/\\\r?\n/g, "\n").split(/\r?\n/);
+  const blocks = [];
+  let paragraph = [];
+  let listItems = [];
+  let listType = "";
+
+  function flushParagraph() {
+    if (!paragraph.length) return;
+    blocks.push(<p key={`p-${blocks.length}`}>{renderInlineMarkdown(paragraph.join(" "))}</p>);
+    paragraph = [];
+  }
+
+  function flushList() {
+    if (!listItems.length) return;
+    const List = listType === "ordered" ? "ol" : "ul";
+    blocks.push(<List key={`list-${blocks.length}`}>{listItems.map((item, index) => <li key={index}>{renderInlineMarkdown(item)}</li>)}</List>);
+    listItems = [];
+    listType = "";
+  }
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const value = lines[index].trim();
+    const heading = value.match(/^(#{1,4})\s+(.+)$/);
+    const orderedItem = value.match(/^\d+[.)]\s+(.+)$/);
+    const unorderedItem = value.match(/^[-*+]\s+(.+)$/);
+    if (!value) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+    if (heading) {
+      flushParagraph();
+      flushList();
+      const Heading = `h${Math.min(heading[1].length + 1, 5)}`;
+      blocks.push(<Heading key={`h-${blocks.length}`}>{renderInlineMarkdown(heading[2])}</Heading>);
+      continue;
+    }
+    if (value.startsWith("|") && value.endsWith("|")) {
+      flushParagraph();
+      flushList();
+      const rows = [];
+      while (index < lines.length && lines[index].trim().startsWith("|") && lines[index].trim().endsWith("|")) {
+        rows.push(lines[index].trim().slice(1, -1).split("|").map((cell) => cell.trim()));
+        index += 1;
+      }
+      index -= 1;
+      const bodyRows = rows.filter((row) => !row.every((cell) => /^:?-{3,}:?$/.test(cell)));
+      const [headerRow, ...dataRows] = bodyRows;
+      if (headerRow) {
+        blocks.push(<div className="review-table-scroll" key={`table-${blocks.length}`}><table><thead><tr>{headerRow.map((cell, cellIndex) => <th key={cellIndex}>{renderInlineMarkdown(cell)}</th>)}</tr></thead><tbody>{dataRows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}>{renderInlineMarkdown(cell)}</td>)}</tr>)}</tbody></table></div>);
+      }
+      continue;
+    }
+    if (orderedItem || unorderedItem) {
+      flushParagraph();
+      const nextType = orderedItem ? "ordered" : "unordered";
+      if (listType && listType !== nextType) flushList();
+      listType = nextType;
+      listItems.push((orderedItem || unorderedItem)[1]);
+      continue;
+    }
+    flushList();
+    paragraph.push(value);
+  }
+  flushParagraph();
+  flushList();
+  return blocks;
+}
+
 function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
   const mode = initialMode;
   const [literatureStartMode, setLiteratureStartMode] = useState(null);
@@ -339,10 +424,10 @@ function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
                   ))}
                 </div>
               )}
-              {literatureSearchResults.length > 0 && <button type="button" className="literature-generate-button" onClick={generateTopicReview} disabled={literatureSelectedPaperIds.length < 2 || isGeneratingTopicReview}><Sparkles size={16} />{isGeneratingTopicReview ? "Comparing papers and generating review…" : "Generate Literature Review"}</button>}
+              {literatureSearchResults.length > 0 && <button type="button" className="literature-generate-button" onClick={generateTopicReview} disabled={literatureSelectedPaperIds.length < 2 || isGeneratingTopicReview}><Sparkles size={16} />{isGeneratingTopicReview ? "Downloading, reading, comparing, and generating review…" : "Generate Literature Review"}</button>}
             </div>
           </section>
-          {topicLiteratureReview && <article className="literature-topic-result"><h3>Literature Review</h3>{topicLiteratureReview.split(/\n{2,}/).map((paragraph, index) => <p key={index}>{paragraph}</p>)}</article>}
+          {topicLiteratureReview && <article className="literature-topic-result"><h3>Literature Review</h3><div className="review-markdown">{renderReviewMarkdown(topicLiteratureReview)}</div></article>}
         </section>
         </>
       ) : (
@@ -389,7 +474,6 @@ function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
               </div>
             ) : documents.length > 0 && (
               <>
-                <p className="workspace-files-caption">After uploading, each paper appears as a separate file card.</p>
                 <div className="workspace-paper-list">
                   {documents.map((document) => (
                     <article className="workspace-paper-row" key={document.id}>
@@ -456,7 +540,7 @@ function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
         {isWorking ? (
           <div className="workspace-result-empty"><span className="loading-spinner" /><p>{mode === "compare" ? "Comparing the selected papers…" : "Drafting a review from the selected papers…"}</p></div>
         ) : result ? (
-          <article className="workspace-result-content"><h3><ChartNoAxesCombined size={19} /> {mode === "compare" ? "Comparison Summary" : "Review Summary"}</h3><div>{result.split(/\n{2,}/).map((paragraph, index) => <p key={index}>{paragraph.replace(/\*\*(.*?)\*\*/g, "$1").replace(/__(.*?)__/g, "$1").replace(/^#{1,3}\s+/gm, "")}</p>)}</div></article>
+          <article className="workspace-result-content"><h3><ChartNoAxesCombined size={19} /> {mode === "compare" ? "Comparison Summary" : "Review Summary"}</h3><div className="review-markdown">{renderReviewMarkdown(result)}</div></article>
         ) : (
           <div className="workspace-result-empty">
             {mode === "compare" ? <GitCompare size={25} aria-hidden="true" /> : <LayoutGrid size={25} aria-hidden="true" />}
