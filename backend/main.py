@@ -45,7 +45,7 @@ class ChatRequest(BaseModel):
     context: dict = Field(default_factory=dict)
 
 class CompareRequest(BaseModel):
-    document_ids: List[str] = Field(min_length=2, max_length=10)
+    document_ids: List[str] = Field(min_length=2, max_length=5)
     question: str = Field(
         default="Compare the methodology, datasets, results, and limitations of the uploaded research papers.",
         max_length=2000,
@@ -60,7 +60,6 @@ UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
 DOCUMENT_STATUS: dict[str, dict] = {}
 DOCUMENT_TEXT: dict[str, str] = {}
 
@@ -201,23 +200,16 @@ async def upload_pdf(
             detail="Only PDF files are allowed"
         )
 
-    # 2. Read uploaded file (with size limit)
-    file_content = await file.read(MAX_FILE_SIZE + 1)
-
-    if not file_content:
+    # Stream the file to disk so larger, multi-page papers do not need to fit in memory.
+    first_chunk = await file.read(1024 * 1024)
+    if not first_chunk:
         raise HTTPException(
             status_code=400,
             detail="Uploaded file is empty"
         )
 
-    if len(file_content) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail="File size must not exceed 10 MB"
-        )
-
     # 3. Check PDF file signature
-    if not file_content.startswith(b"%PDF-"):
+    if not first_chunk.startswith(b"%PDF-"):
         raise HTTPException(
             status_code=400,
             detail="Invalid PDF file"
@@ -228,8 +220,12 @@ async def upload_pdf(
     saved_filename = f"{document_id}.pdf"
     file_path = UPLOAD_DIR / saved_filename
     try:
-        file_path.write_bytes(file_content)
+        with file_path.open("wb") as saved_file:
+            saved_file.write(first_chunk)
+            while chunk := await file.read(1024 * 1024):
+                saved_file.write(chunk)
     except OSError as e:
+        file_path.unlink(missing_ok=True)
         raise HTTPException(
             status_code=500,
             detail="Could not save the uploaded PDF.",

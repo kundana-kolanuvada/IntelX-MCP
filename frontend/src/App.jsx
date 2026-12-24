@@ -14,6 +14,7 @@ import {
 import "./App.css";
 import Papers from "./pages/Papers.jsx";
 import UploadPdf from "./pages/UploadPdf.jsx";
+import ResearchWorkspace from "./pages/ResearchWorkspace.jsx";
 
 function App() {
   const [currentPage, setCurrentPage] = useState("dashboard");
@@ -58,12 +59,20 @@ function App() {
             <span>Upload PDF</span>
           </button>
 
-          <button className="nav-item">
+          <button
+            className={`nav-item ${currentPage === "compare" ? "active" : ""}`}
+            onClick={() => setCurrentPage("compare")}
+            aria-current={currentPage === "compare" ? "page" : undefined}
+          >
             <GitCompare size={20} />
             <span>Compare</span>
           </button>
 
-          <button className="nav-item">
+          <button
+            className={`nav-item ${currentPage === "literature" ? "active" : ""}`}
+            onClick={() => setCurrentPage("literature")}
+            aria-current={currentPage === "literature" ? "page" : undefined}
+          >
             <BookOpen size={20} />
             <span>Literature Review</span>
           </button>
@@ -90,6 +99,10 @@ function App() {
           <Papers />
         ) : currentPage === "upload" ? (
           <UploadPdf document={uploadedDocument} onUploaded={setUploadedDocument} />
+        ) : currentPage === "compare" ? (
+          <ResearchWorkspace initialDocument={uploadedDocument} initialMode="compare" />
+        ) : currentPage === "literature" ? (
+          <ResearchWorkspace initialDocument={uploadedDocument} initialMode="literature" />
         ) : (
           <>
 
@@ -147,7 +160,11 @@ function App() {
           </button>
 
           {/* Compare Papers */}
-          <div className="feature-card">
+          <button
+            className="feature-card"
+            type="button"
+            onClick={() => setCurrentPage("compare")}
+          >
 
             <div className="feature-icon orange">
               <GitCompare size={20} />
@@ -158,11 +175,15 @@ function App() {
               <p>Compare two papers side-by-side</p>
             </div>
 
-          </div>
+          </button>
 
 
           {/* Literature Review */}
-          <div className="feature-card">
+          <button
+            className="feature-card"
+            type="button"
+            onClick={() => setCurrentPage("literature")}
+          >
 
             <div className="feature-icon violet">
               <Sparkles size={20} />
@@ -173,7 +194,7 @@ function App() {
               <p>Generate literature review on a topic</p>
             </div>
 
-          </div>
+          </button>
 
         </section>
 
