@@ -123,6 +123,7 @@ function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
   const [literatureSelectedPaperIds, setLiteratureSelectedPaperIds] = useState([]);
   const [expandedPaperIds, setExpandedPaperIds] = useState([]);
   const [topicLiteratureReview, setTopicLiteratureReview] = useState("");
+  const [topicCitations, setTopicCitations] = useState([]);
   const [isGeneratingTopicReview, setIsGeneratingTopicReview] = useState(false);
   const [isSearchingLiterature, setIsSearchingLiterature] = useState(false);
   const [literatureSearchError, setLiteratureSearchError] = useState("");
@@ -170,6 +171,7 @@ function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
       setLiteratureSelectedPaperIds([]);
       setExpandedPaperIds([]);
       setTopicLiteratureReview("");
+      setTopicCitations([]);
     } catch (searchError) {
       setLiteratureSearchError(searchError instanceof TypeError
         ? "Could not reach the backend. Make sure it is running and try again."
@@ -185,6 +187,7 @@ function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
     setIsGeneratingTopicReview(true);
     setLiteratureSearchError("");
     setTopicLiteratureReview("");
+    setTopicCitations([]);
     try {
       const response = await fetch(`${API_BASE_URL}/api/literature-review/topic`, {
         method: "POST",
@@ -194,6 +197,7 @@ function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Could not generate the literature review.");
       setTopicLiteratureReview(data.literature_review || "");
+      setTopicCitations(Array.isArray(data.citations) ? data.citations : []);
       if (!data.literature_review) throw new Error("The backend returned an empty literature review.");
     } catch (reviewError) {
       setLiteratureSearchError(reviewError instanceof TypeError
@@ -209,6 +213,7 @@ function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
       ? current.filter((id) => id !== paperId)
       : current.length < MAX_PAPERS ? [...current, paperId] : current);
     setTopicLiteratureReview("");
+    setTopicCitations([]);
   }
 
   const readyDocuments = useMemo(() => documents.filter((document) => document.status === "ready"), [documents]);
@@ -427,7 +432,44 @@ function ResearchWorkspace({ initialDocument, initialMode = "compare" }) {
               {literatureSearchResults.length > 0 && <button type="button" className="literature-generate-button" onClick={generateTopicReview} disabled={literatureSelectedPaperIds.length < 2 || isGeneratingTopicReview}><Sparkles size={16} />{isGeneratingTopicReview ? "Downloading, reading, comparing, and generating review…" : "Generate Literature Review"}</button>}
             </div>
           </section>
-          {topicLiteratureReview && <article className="literature-topic-result"><h3>Literature Review</h3><div className="review-markdown">{renderReviewMarkdown(topicLiteratureReview)}</div></article>}
+  {topicLiteratureReview && (
+  <>
+    <article className="literature-topic-result">
+      <h3>Literature Review</h3>
+      <div className="review-markdown">
+        {renderReviewMarkdown(topicLiteratureReview)}
+      </div>
+    </article>
+
+    {topicCitations.length > 0 && (
+      <article className="literature-topic-result literature-citations">
+        <h3>References</h3>
+        <p>Generated citations for the selected research papers.</p>
+
+        {topicCitations.map((citation) => (
+          <div className="citation-card" key={citation.arxiv_id}>
+            <h4>{citation.title}</h4>
+
+            {["ieee", "apa", "mla", "bibtex"].map((style) => (
+              <div className="citation-format" key={style}>
+                <strong>{style.toUpperCase()}</strong>
+                <pre>{citation[style]}</pre>
+
+                <button
+                  type="button"
+                  onClick={() => navigator.clipboard.writeText(citation[style])}
+                >
+                  Copy {style.toUpperCase()}
+                </button>
+              </div>
+            ))}
+          </div>
+        ))}
+      </article>
+    )}
+  </>
+)}
+
         </section>
         </>
       ) : (

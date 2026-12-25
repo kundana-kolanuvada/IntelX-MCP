@@ -4,6 +4,8 @@ from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
+import certifi
+import ssl
 
 import pymupdf
 from agents.reader_agent import reader_agent
@@ -19,9 +21,12 @@ from retriever import (
     close_llm_client,
 )
 from mcp_client.mcp_client import ArxivMCPClient
+from citations import generate_all_citations
 from vector_store import index_document_pages
 from graph.workflow import research_graph
 from agents.supervisor import close_supervisor_client
+
+SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
 
 
 class Paper(BaseModel):
@@ -143,7 +148,7 @@ def download_and_index_arxiv_paper(paper: dict) -> str:
     )
 
     try:
-        with urlopen(request, timeout=90) as response, file_path.open("wb") as saved_file:
+        with urlopen(request, timeout=90, context=SSL_CONTEXT) as response, file_path.open("wb") as saved_file:
             final_host = urlparse(response.geturl()).hostname
             if final_host not in {"arxiv.org", "export.arxiv.org"}:
                 raise ValueError("The arXiv PDF request redirected to an unexpected host.")
@@ -536,7 +541,8 @@ async def generate_topic_literature_review(request: TopicLiteratureReviewRequest
             "paper_count": len(document_ids),
             "evidence_level": "full text",
             "data": review_output.get("data", {}),
-        }
+            "citations": generate_all_citations(selected_papers),
+      }
     except HTTPException:
         raise
     except Exception as exc:

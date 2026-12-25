@@ -2531,3 +2531,40 @@ input {
     left: 24px;
   }
 }
+
+/* Citation generation */
+.literature-citations {
+  margin-top: 24px;
+}
+
+.citation-card {
+  padding: 18px;
+  margin-top: 16px;
+  border: 1px solid var(--border-color, #dcdcdc);
+  border-radius: 10px;
+}
+
+.citation-card h4 {
+  margin-bottom: 14px;
+}
+
+.citation-format {
+  margin-top: 16px;
+}
+
+.citation-format pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: 6px;
+  background: var(--surface-secondary, #f4f4f4);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.citation-format button {
+  cursor: pointer;
+  padding: 7px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color, #ccc);
+}
